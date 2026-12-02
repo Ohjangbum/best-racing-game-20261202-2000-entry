@@ -1,74 +1,82 @@
-// Keyboard and pointer input. Held keys give throttle, brake and steering;
-// one-shot presses (start, pause, car select) are queued as bit flags and
-// taken once by the loop, so a press between two frames is never lost and
-// never counted twice.
-export const ACTION_CONFIRM = 1;
-export const ACTION_PAUSE = 2;
-export const ACTION_LEFT = 4;
-export const ACTION_RIGHT = 8;
+// Keyboard and mouse: arrows or WASD to drive, Space or Enter to
+// confirm, P or Escape to pause, a click to confirm too. Edge presses
+// (confirm, pause, turn) are queued once per key press so the game can
+// consume them exactly once.
 
-const UP = new Set(['ArrowUp', 'KeyW']);
-const DOWN = new Set(['ArrowDown', 'KeyS']);
-const LEFT = new Set(['ArrowLeft', 'KeyA']);
-const RIGHT = new Set(['ArrowRight', 'KeyD']);
-const CONFIRM = new Set(['Space', 'Enter']);
-const PAUSE = new Set(['KeyP', 'Escape']);
+const GAME_KEYS = [
+  'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'Enter', 'KeyP', 'Escape',
+];
 
-export function createInput(target) {
-  let up = false;
-  let down = false;
-  let left = false;
-  let right = false;
-  let actions = 0;
+export function createInput(canvas) {
+  const held = new Set();
+  let confirmQueued = false;
+  let pauseQueued = false;
+  let leftQueued = false;
+  let rightQueued = false;
+  let click = null;
 
-  window.addEventListener('keydown', (event) => {
-    if (UP.has(event.code)) up = true;
-    else if (DOWN.has(event.code)) down = true;
-    else if (LEFT.has(event.code)) {
-      left = true;
-      if (!event.repeat) actions |= ACTION_LEFT;
-    } else if (RIGHT.has(event.code)) {
-      right = true;
-      if (!event.repeat) actions |= ACTION_RIGHT;
-    } else if (CONFIRM.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_CONFIRM;
-    } else if (PAUSE.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_PAUSE;
-    } else return;
-    event.preventDefault();
-  });
-  window.addEventListener('keyup', (event) => {
-    if (UP.has(event.code)) up = false;
-    else if (DOWN.has(event.code)) down = false;
-    else if (LEFT.has(event.code)) left = false;
-    else if (RIGHT.has(event.code)) right = false;
-  });
-  // A key released while the tab is hidden never sends keyup: let go of
-  // everything on blur.
-  window.addEventListener('blur', () => {
-    up = false;
-    down = false;
-    left = false;
-    right = false;
-  });
-  target.addEventListener('pointerdown', () => {
-    actions |= ACTION_CONFIRM;
-  });
+  function onKeyDown(e) {
+    if (!GAME_KEYS.includes(e.code)) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    held.add(e.code);
+    if (e.code === 'Space' || e.code === 'Enter') confirmQueued = true;
+    if (e.code === 'KeyP' || e.code === 'Escape') pauseQueued = true;
+    if (e.code === 'ArrowLeft' || e.code === 'KeyA') leftQueued = true;
+    if (e.code === 'ArrowRight' || e.code === 'KeyD') rightQueued = true;
+  }
+
+  function onKeyUp(e) {
+    held.delete(e.code);
+  }
+
+  function onMouseDown(e) {
+    const rect = canvas.getBoundingClientRect();
+    click = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    confirmQueued = true;
+  }
+
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  canvas.addEventListener('mousedown', onMouseDown);
 
   return {
-    /** The player's drive input for this frame. */
-    drive() {
+    // Driving axes from whatever keys are held right now.
+    axes() {
+      const up = held.has('ArrowUp') || held.has('KeyW');
+      const down = held.has('ArrowDown') || held.has('KeyS');
+      const left = held.has('ArrowLeft') || held.has('KeyA');
+      const right = held.has('ArrowRight') || held.has('KeyD');
       return {
-        throttle: up ? 1 : 0,
-        brake: down ? 1 : 0,
-        steer: (right ? 1 : 0) - (left ? 1 : 0),
+        throttle: up ? 1 : down ? -1 : 0,
+        steer: left ? -1 : right ? 1 : 0,
       };
     },
-    /** The one-shot presses since the last call, as ACTION_* flags. */
-    takeActions() {
-      const taken = actions;
-      actions = 0;
-      return taken;
+    consumeConfirm() {
+      const c = confirmQueued;
+      confirmQueued = false;
+      return c;
+    },
+    consumePause() {
+      const c = pauseQueued;
+      pauseQueued = false;
+      return c;
+    },
+    consumeLeft() {
+      const c = leftQueued;
+      leftQueued = false;
+      return c;
+    },
+    consumeRight() {
+      const c = rightQueued;
+      rightQueued = false;
+      return c;
+    },
+    consumeClick() {
+      const c = click;
+      click = null;
+      return c;
     },
   };
 }

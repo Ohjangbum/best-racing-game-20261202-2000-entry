@@ -1,61 +1,64 @@
-// The screenshot scenes behind ?shot=start|play|end. Each one plays the real
-// rules forward from a fresh world, steered by the autopilot, so the frame is
-// what a short race really looks like and the same seed always gives the
-// same frame.
-import { STEP } from './config.js';
-import { driveAutopilot } from './ai.js';
-import { SCREEN_PLAY, SCREEN_RESULTS } from './render.js';
+// Staged scenes for screenshots: the same race every time, driven by
+// a fixed seed and the autopilot, so the three shots are reproducible.
+// start: the grid at the finish line under the first starting light.
+// play: mid-race, lap 2, in a corner at speed. end: the results panel
+// after a full race.
 
-const PLAY_SECONDS = 40;
-const END_LIMIT_SECONDS = 600;
+import { STEP_DT } from './config.js';
 
-/** Step the world with the autopilot driving the player's car. */
-function runFor(world, seconds) {
-  const steps = Math.round(seconds / STEP);
-  for (let i = 0; i < steps; i += 1) {
-    world.step(STEP, driveAutopilot(world.state.player));
+// Step the world forward without any human input.
+function runSim(world, seconds) {
+  const steps = Math.round(seconds / STEP_DT);
+  for (let i = 0; i < steps; i++) {
+    world.update(STEP_DT, { throttle: 0, steer: 0 }, true);
   }
 }
 
-/**
- * Set `world` to the named scene (start, play or end; any other name is
- * start) and return the screen to draw over it.
- */
-export function stageShot(name, world) {
-  world.reset();
-  if (name !== 'play' && name !== 'end') {
-    // Start: cars on the grid, one countdown light lit, LAP 1/5, 0 km/h.
-    world.state.countdown = 1.6;
-    return { screen: SCREEN_PLAY };
+// Step until the player's car is in a corner on lap 2, or the cap runs out.
+function runSimToCorner(world, maxSeconds) {
+  const steps = Math.round(maxSeconds / STEP_DT);
+  const L = world.track.length;
+  for (let i = 0; i < steps; i++) {
+    world.update(STEP_DT, { throttle: 0, steer: 0 }, true);
+    const p = world.player;
+    const frac = (((p.s % L) + L) % L) / L;
+    const speed = Math.hypot(p.vx, p.vy);
+    const inHairpin = frac > 0.5 && frac < 0.58;
+    const inSweeper = frac > 0.76 && frac < 0.88;
+    if (p.lap === 2 && speed > 250 && (inHairpin || inSweeper)) return;
   }
-  if (name === 'play') {
-    // Race until lap 2 at speed, then a few more seconds for a corner with
-    // drift smoke if one comes along.
-    const maxSteps = Math.round(PLAY_SECONDS / STEP);
-    let stepped = 0;
-    while (stepped < maxSteps) {
-      world.step(STEP, driveAutopilot(world.state.player));
-      stepped += 1;
-      const p = world.state.player;
-      if (p.lap >= 2 && Math.abs(p.speed) > 350) break;
-    }
-    let extra = 0;
-    while (extra < Math.round(6 / STEP)) {
-      world.step(STEP, driveAutopilot(world.state.player));
-      extra += 1;
-      if (world.state.player.drifting) break;
-    }
-    return { screen: SCREEN_PLAY };
+}
+
+// Step until the player finishes, or the cap runs out.
+function runSimToFinish(world, maxSeconds) {
+  const steps = Math.round(maxSeconds / STEP_DT);
+  for (let i = 0; i < steps; i++) {
+    if (world.player.finished) return;
+    world.update(STEP_DT, { throttle: 0, steer: 0 }, true);
   }
-  // End: race to the finish and show the results panel.
-  const maxSteps = Math.round(END_LIMIT_SECONDS / STEP);
-  let stepped = 0;
-  while (stepped < maxSteps && world.state.phase !== 'finished') {
-    world.step(STEP, driveAutopilot(world.state.player));
-    stepped += 1;
+}
+
+export function applyShot(world, shot) {
+  world.shotMode = shot;
+  // The player drives COMET in every staged scene.
+  world.selectedCar = 0;
+  if (shot === 'start') {
+    world.startRace();
+    // Hold the countdown a quarter of a second in: the first light is
+    // lit, the grid is still, the race has not started.
+    world.countdownT = 0.7 * 3 + 0.3 - 0.25;
+    world.phase = 'countdown';
+  } else if (shot === 'play') {
+    world.startRace();
+    world.phase = 'racing';
+    world.raceTime = 0;
+    for (const car of world.cars) car.lapStart = 0;
+    runSimToCorner(world, 30);
+  } else if (shot === 'end') {
+    world.startRace();
+    world.phase = 'racing';
+    world.raceTime = 0;
+    for (const car of world.cars) car.lapStart = 0;
+    runSimToFinish(world, 120);
   }
-  if (world.state.phase !== 'finished') {
-    console.warn('stageShot(end): autopilot did not finish within the limit');
-  }
-  return { screen: SCREEN_RESULTS };
 }

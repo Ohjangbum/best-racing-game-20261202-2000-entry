@@ -1,3 +1,12 @@
+// Ember Circuit — Sunset Grand Prix, a top-down 2D racing game for the
+// make.fun "Build the best racing game" bounty. Four cars race 5 laps
+// around a sunset circuit drawn from a Catmull-Rom spline: pick COMET,
+// VELOCE or TERRA, beat NOVA, ORBIT and BLAZE to the line, and mind the
+// hairpin — the tail slides, the grass slows you, and the wall bites.
+// The program below hands the game in: it copies game/ and screenshots/
+// from beside this file to /output and writes /output/dossier.json with
+// the vendored make.fun library.
+//
 // A working best-game-01 entry (Node 22, standard library only): the game is this directory's
 // game/ folder, plain static files a desktop browser loads offline (game/index.html and its ES
 // modules, no library and no network request), and the program hands it in. It copies game/ and

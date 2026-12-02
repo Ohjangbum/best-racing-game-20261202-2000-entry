@@ -1,61 +1,56 @@
-// The AI rivals: they drive the racing line. Each one aims at a point ahead
-// on the centreline (further ahead the faster it goes), steers toward it, and
-// brakes early for corners by reading the curvature ahead. Different paces
-// and line offsets keep the field spread out but close.
-import { curvatureAt, pointAt } from './track.js';
+// The racing-line driver: it steers the AI rivals and the autopilot.
+// It looks ahead to a point on its preferred line, steers toward it,
+// and brakes for each corner to the speed that corner allows. Both
+// outputs are hard-limited to the [-1, 1] range the car expects, so a
+// big speed error can never ask for more than full throttle or brake.
 
-function angleDiff(a, b) {
-  let d = a - b;
-  while (d > Math.PI) d -= 2 * Math.PI;
-  while (d < -Math.PI) d += 2 * Math.PI;
-  return d;
+function clamp01(v) {
+  return v < -1 ? -1 : v > 1 ? 1 : v;
 }
 
-function clamp(v, lo, hi) {
-  return v < lo ? lo : v > hi ? hi : v;
+function wrapAngle(a) {
+  while (a > Math.PI) a -= 2 * Math.PI;
+  while (a < -Math.PI) a += 2 * Math.PI;
+  return a;
 }
 
-/**
- * Drive `car` like a rival: returns { throttle 0..1, brake 0..1, steer -1..1 }.
- * `pace` scales the car's top speed; `offset` shifts its line sideways.
- */
-export function driveAI(car, pace, offset) {
-  const speed = Math.abs(car.speed);
-  // Aim a short way ahead: far enough to steer smoothly, close enough
-  // that the aim point stays on this corner instead of across the next
-  // fold of the track (the old 0.45 factor aimed 200+ px ahead, so on a
-  // tight corner the car steered at a point on the far side and pointed
-  // across the road instead of along it).
+export function driveAI(car, track) {
+  // The car's whole speed, not just the part along its nose: when the
+  // tail is sliding the forward reading understates how fast the car
+  // is really travelling, and braking off that number arrives late.
+  const speed = Math.hypot(car.vx, car.vy);
+
+  // Aim at a point ahead on the car's own line, which sits off the
+  // centreline by its line offset.
   const look = 50 + speed * 0.35;
-  const target = pointAt(car.dist + look);
-  // The aim point is shifted sideways by this driver's line offset.
-  const aimX = target.x + -target.ty * offset;
-  const aimY = target.y + target.tx * offset;
-  const desired = Math.atan2(aimY - car.y, aimX - car.x);
-  const steer = clamp(angleDiff(desired, car.angle) * 2.2, -1, 1);
+  const target = track.pointAt(car.s + look);
+  const nx = -Math.sin(target.angle);
+  const ny = Math.cos(target.angle);
+  const tx = target.x + nx * car.line;
+  const ty = target.y + ny * car.line;
+  const want = Math.atan2(ty - car.y, tx - car.x);
+  const diff = wrapAngle(want - car.angle);
+  const steer = clamp01(diff * 3.2);
 
-  // Brake for corners by what the car can actually hold: a car turning
-  // at yaw rate w can follow curvature k at speed w/k. The old flat
-  // 300 px/s corner speed was faster than the cars could turn on the
-  // tight corners (radius 46-80 px needs 2.7/0.0217 ≈ 124 px/s), so the
-  // cars ran wide at full lock, drifting, on the outer edge. Read the
-  // curvature 150 and 300 px ahead and slow to what it allows (10%
-  // margin), never below 120 px/s so the car keeps racing.
-  // Guard: a zero steerRate would divide by zero and freeze the car,
-  // so treat it as "no corner speed limit" instead.
-  const curveNear = Math.abs(curvatureAt(car.dist + 150));
-  const curveFar = Math.abs(curvatureAt(car.dist + 300));
-  const curve = Math.max(curveNear, curveFar);
-  const curveSpeed = curve > 0.001 && car.spec.steerRate > 0
-    ? (car.spec.steerRate * 0.9) / curve
-    : Infinity;
-  const targetSpeed = Math.min(car.spec.topSpeed * pace, Math.max(120, curveSpeed));
-  const throttle = car.speed < targetSpeed ? 1 : 0;
-  const brake = car.speed > targetSpeed + 40 ? 1 : 0;
-  return { throttle, brake, steer };
-}
+  // Brake for the sharpest bend 150 to 300 pixels ahead, as the car
+  // itself will meet it on its own line: the inside of a bend is
+  // tighter than the centreline, the outside gentler. The speed is the
+  // car's own steering rate times 0.9 divided by that curvature, never
+  // below 120, and never above its top speed times its pace. A car
+  // with no line offset drives the centreline, so line defaults to 0.
+  const line = Number.isFinite(car.line) ? car.line : 0;
+  const worst = track.maxEffectiveCurvature(car.s + 150, car.s + 300, line);
+  let targetSpeed = car.spec.steerRate * 0.9 / Math.max(0.0001, worst);
+  if (targetSpeed < 120) targetSpeed = 120;
+  const cap = car.spec.topSpeed * car.pace;
+  if (targetSpeed > cap) targetSpeed = cap;
 
-/** The same driver, used for the player's car in autopilot and screenshots. */
-export function driveAutopilot(car) {
-  return driveAI(car, 1.0, 0);
+  let throttle;
+  if (Math.abs(diff) > 1.15) {
+    // Pointing the wrong way: back up and turn around.
+    throttle = -0.6;
+  } else {
+    throttle = clamp01((targetSpeed - speed) * 0.05);
+  }
+  return { throttle, steer };
 }
